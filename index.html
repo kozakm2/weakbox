@@ -1,0 +1,232 @@
+index.html
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>FPS Sandbox Box</title>
+
+<style>
+body {
+  margin: 0;
+  overflow: hidden;
+  background: black;
+}
+
+/* === CONTROLS PANEL === */
+#controls {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  transform: translateY(-50%);
+  background: rgba(0,0,0,0.75);
+  color: white;
+  font-family: monospace;
+  padding: 12px;
+  width: 200px;
+  transition: left 0.3s;
+}
+
+#controls.hidden {
+  left: -180px;
+}
+
+#toggle {
+  position: absolute;
+  top: 50%;
+  right: -20px;
+  transform: translateY(-50%);
+  background: rgba(0,0,0,0.9);
+  color: white;
+  width: 20px;
+  height: 40px;
+  text-align: center;
+  line-height: 40px;
+  cursor: pointer;
+  user-select: none;
+}
+</style>
+</head>
+<body>
+
+<div id="controls">
+<b>CONTROLS</b><br><br>
+W / ↑ — Forward<br>
+S / ↓ — Back<br>
+A / ← — Left<br>
+D / → — Right<br>
+Mouse — Look<br>
+Space — Jump<br>
+ESC — Pause
+<div id="toggle">◀</div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
+<script>
+/* ================= UI ================= */
+const panel = document.getElementById("controls");
+const toggle = document.getElementById("toggle");
+
+toggle.onclick = () => {
+  panel.classList.toggle("hidden");
+  toggle.textContent = panel.classList.contains("hidden") ? "▶" : "◀";
+};
+
+/* ================= SCENE ================= */
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x202020);
+
+/* ================= CAMERA ================= */
+const camera = new THREE.PerspectiveCamera(
+  75,
+  window.innerWidth / window.innerHeight,
+  0.3,   // FIX: no jitter lines
+  1000
+);
+
+/* ================= PLAYER ================= */
+const player = new THREE.Object3D();
+player.position.set(0, 2, 0);
+player.add(camera);
+scene.add(player);
+
+/* ================= RENDERER ================= */
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(window.innerWidth, window.innerHeight);
+document.body.appendChild(renderer.domElement);
+
+/* ================= LIGHT ================= */
+scene.add(new THREE.AmbientLight(0xffffff, 0.4));
+const sun = new THREE.DirectionalLight(0xffffff, 1);
+sun.position.set(10, 20, 10);
+scene.add(sun);
+
+/* ================= BOX WORLD ================= */
+const SIZE = 50;
+const HALF = SIZE / 2;
+
+const box = new THREE.Mesh(
+  new THREE.BoxGeometry(SIZE, SIZE, SIZE),
+  new THREE.MeshStandardMaterial({
+    color: 0x555555,
+    side: THREE.BackSide
+  })
+);
+box.position.y = HALF;
+scene.add(box);
+
+/* ================= INPUT ================= */
+const keys = {};
+
+document.addEventListener("keydown", e => keys[e.code] = true);
+document.addEventListener("keyup", e => keys[e.code] = false);
+
+/* 🔥 FIX: clear stuck keys */
+function clearKeys() {
+  for (let k in keys) keys[k] = false;
+}
+
+window.addEventListener("blur", clearKeys);
+
+document.addEventListener("pointerlockchange", () => {
+  if (document.pointerLockElement !== document.body) {
+    clearKeys();
+  }
+});
+
+/* ================= PAUSE ================= */
+let paused = true;
+
+document.addEventListener("keydown", e => {
+  if (e.code === "Escape") {
+    paused = !paused;
+    clearKeys();
+
+    paused
+      ? document.exitPointerLock()
+      : document.body.requestPointerLock();
+  }
+});
+
+document.body.addEventListener("click", () => {
+  if (paused) {
+    paused = false;
+    clearKeys();
+    document.body.requestPointerLock();
+  }
+});
+
+/* ================= MOUSE LOOK ================= */
+let pitch = 0;
+
+document.addEventListener("mousemove", e => {
+  if (
+    paused ||
+    document.pointerLockElement !== document.body
+  ) return;
+
+  const sensitivity = 0.002;
+
+  player.rotation.y -= e.movementX * sensitivity;
+
+  pitch -= e.movementY * sensitivity;
+  pitch = Math.max(-Math.PI/2, Math.min(Math.PI/2, pitch));
+  camera.rotation.x = pitch;
+});
+
+/* ================= MOVEMENT ================= */
+let velocityY = 0;
+let canJump = false;
+
+function animate() {
+  requestAnimationFrame(animate);
+
+  if (!paused && document.pointerLockElement === document.body) {
+    const speed = 0.12;
+
+    let f = 0, r = 0;
+    if (keys.KeyW || keys.ArrowUp) f++;
+    if (keys.KeyS || keys.ArrowDown) f--;
+    if (keys.KeyD || keys.ArrowRight) r++;
+    if (keys.KeyA || keys.ArrowLeft) r--;
+
+    const forward = new THREE.Vector3(0,0,-1).applyQuaternion(player.quaternion);
+    const right = new THREE.Vector3(1,0,0).applyQuaternion(player.quaternion);
+
+    player.position.addScaledVector(forward, f * speed);
+    player.position.addScaledVector(right, r * speed);
+
+    /* === BOX COLLISION === */
+    player.position.x = Math.max(-HALF + 1, Math.min(HALF - 1, player.position.x));
+    player.position.z = Math.max(-HALF + 1, Math.min(HALF - 1, player.position.z));
+
+    /* === GRAVITY === */
+    velocityY -= 0.01;
+    player.position.y += velocityY;
+
+    if (player.position.y < 2) {
+      player.position.y = 2;
+      velocityY = 0;
+      canJump = true;
+    }
+
+    if (keys.Space && canJump) {
+      velocityY = 0.22;
+      canJump = false;
+    }
+  }
+
+  renderer.render(scene, camera);
+}
+
+animate();
+
+/* ================= RESIZE ================= */
+window.addEventListener("resize", () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+</script>
+</body>
+</html>
